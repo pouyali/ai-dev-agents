@@ -92,7 +92,8 @@ def run(task: str) -> WorkflowResult:
         "review_approved": False,
         "review_comments": "",
         # Control
-        "retry_count": 0,
+        "test_retry_count": 0,
+        "review_retry_count": 0,
         "error": None,
         "log": [],
     }
@@ -113,7 +114,7 @@ def run(task: str) -> WorkflowResult:
         tests_passed=final_state.get("test_passed", False),
         review_approved=final_state.get("review_approved", False),
         merged=merged,
-        retries=final_state.get("retry_count", 0),
+        retries=final_state.get("test_retry_count", 0) + final_state.get("review_retry_count", 0),
         log=final_state.get("log", []),
         success=merged,
     )

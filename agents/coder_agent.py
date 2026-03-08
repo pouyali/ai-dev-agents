@@ -52,16 +52,18 @@ Rules:
 
 def coder_node(state: AgentState) -> dict:
     task = state["task"]
-    retry_count = state.get("retry_count", 0)
+    test_retry_count = state.get("test_retry_count", 0)
+    review_retry_count = state.get("review_retry_count", 0)
     review_feedback = state.get("review_comments", "")
-    is_retry = retry_count > 0
 
-    console.print(f"\n[bold blue]🤖 Coder Agent[/] (attempt {retry_count + 1})")
+    # Determine if this is a fresh run, a test retry, or a review retry
+    is_retry = (test_retry_count + review_retry_count) > 0
+    attempt = test_retry_count + review_retry_count + 1
+
+    console.print(f"\n[bold blue]🤖 Coder Agent[/] (attempt {attempt})")
     console.print(f"  Task: {task[:80]}...")
 
     # ── Branch creation ───────────────────────────────────────────────────────
-    # On the first run: always create a fresh feature branch.
-    # On retries: reuse the existing branch so the PR stays open.
     if is_retry and state.get("branch_name"):
         branch = state["branch_name"]
         console.print(f"  [dim]↩  Reusing branch:[/] {branch}")
@@ -95,7 +97,8 @@ def coder_node(state: AgentState) -> dict:
         return {
             "branch_name": branch,
             "changed_files": [],
-            "retry_count": retry_count + 1,
+            "test_retry_count": test_retry_count + (1 if not review_feedback else 0),
+            "review_retry_count": review_retry_count + (1 if review_feedback else 0),
             "log": ["Coder returned no changes."],
         }
 
@@ -111,10 +114,12 @@ def coder_node(state: AgentState) -> dict:
         changed_paths.append(change["path"])
         console.print(f"  ✏️  {change['path']}")
 
+    # Increment the correct counter based on what triggered this run
     return {
         "branch_name": branch,
         "changed_files": changed_paths,
-        "retry_count": retry_count + 1,
+        "test_retry_count": test_retry_count + (1 if not review_feedback else 0),
+        "review_retry_count": review_retry_count + (1 if review_feedback else 0),
         "log": [f"Coder committed {len(changed_paths)} file(s) to {branch}"],
     }
 
@@ -128,16 +133,14 @@ def _make_branch_name(task: str) -> str:
 
 
 def _build_context(file_list: list[str], branch: str, task: str) -> str:
-    """Read files likely relevant to the task (limit to keep context small)."""
-    # Heuristic: read Python/JS/TS/config files, skip lock files & assets
-    readable_exts = {".py", ".js", ".ts", ".jsx", ".tsx", ".json", ".yaml", ".yml", ".md", ".toml", ".cfg"}
+    readable_exts = {".py", ".js", ".ts", ".jsx", ".tsx", ".json", ".yaml", ".yml", ".md", ".toml", ".cfg", ".css"}
     skip_patterns = {"package-lock", "yarn.lock", "poetry.lock", ".min.", "node_modules"}
 
     relevant = [
         f for f in file_list
         if any(f.endswith(ext) for ext in readable_exts)
         and not any(p in f for p in skip_patterns)
-    ][:20]  # cap at 20 files
+    ][:20]
 
     parts = [f"Total files in repo: {len(file_list)}\nReading {len(relevant)} relevant files:\n"]
     for path in relevant:
@@ -149,13 +152,10 @@ def _build_context(file_list: list[str], branch: str, task: str) -> str:
 
 
 def _parse_file_changes(raw: str) -> list[dict]:
-    """Extract JSON array from model response."""
     try:
-        # Strip markdown fences if present
         clean = re.sub(r"```(?:json)?|```", "", raw).strip()
         return json.loads(clean)
     except json.JSONDecodeError:
-        # Try to find JSON array inside the text
         match = re.search(r"\[.*\]", raw, re.DOTALL)
         if match:
             try:

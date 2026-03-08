@@ -93,7 +93,17 @@ def list_repo_files(branch: str = GITHUB_BASE_BRANCH, path: str = "") -> list[st
 # ── PR helpers ────────────────────────────────────────────────────────────────
 
 def create_pull_request(branch: str, title: str, body: str) -> dict:
+    """Create a PR, or return the existing one if already open for this branch."""
     repo = get_repo()
+
+    # Check if a PR already exists for this branch
+    existing = list(repo.get_pulls(state="open", head=f"{repo.owner.login}:{branch}"))
+    if existing:
+        pr = existing[0]
+        # Update the body with latest info
+        pr.edit(body=body)
+        return {"number": pr.number, "url": pr.html_url, "node_id": pr.node_id}
+
     pr = repo.create_pull(
         title=title,
         body=body,
